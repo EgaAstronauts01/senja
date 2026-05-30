@@ -1,0 +1,1470 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Senja — Mood Journal</title>
+<!--
+  Journaling + Mood — single-file, 100% client-side, no external assets/CDN.
+  UI scaffold in English; user-typed content & AI reflection output stay in Bahasa Indonesia.
+  OFFLINE core: entry editor (multi/day) + mood (1-5) + localStorage, heatmap, stats,
+                mood trend, offline "Your patterns" insights, search, pagination, export/import, PIN lock.
+  AI (optional): ✨ Weekly reflection — on-device first (Chrome Prompt API), Gemini fallback (opt-in + warning),
+                 saved reflection history.
+  Privacy: journal content is private -> stored locally on the device by default; on-device AI keeps it off-network.
+-->
+<style>
+  :root{
+    /* Warmer dark — "Senja" (sunset): deep plum night + amber/gold accents */
+    --bg:#1a1124; --card:#241634; --card2:#1d1230; --line:#3b2a4d; --muted:#bda0b6;
+    --text:#fbeee9; --text2:#e7cdd8; --accent:#f4814e; --accent2:#f6b352; --good:#5ad1a6;
+    --warn:#fbbf24; --danger:#f87171; --purple:#c585f5; --pink:#f472b6;
+    --chip:#2e1f3d; --heat-empty:#3a2a47;
+    --shadow:0 8px 26px rgba(0,0,0,.45);
+    --grad:radial-gradient(1100px 600px at 80% -10%,#3a1c3a,#1a1124 55%);
+    /* mood colors (semantic: red bad -> green great) */
+    --m1:#ef4444; --m2:#f59e0b; --m3:#64748b; --m4:#38bdf8; --m5:#34d399;
+  }
+  body.light{
+    /* Sunrise — warm dawn: soft cream/peach + amber */
+    --bg:#fff6ee; --card:#fffaf6; --card2:#fdeee3; --line:#f1d9c7; --muted:#9c7e72;
+    --text:#3c2330; --text2:#6e4c54; --accent:#e8743b; --accent2:#cf8a1f; --good:#1aa179;
+    --warn:#c0860f; --danger:#e0564f; --purple:#a855c8; --pink:#db5fa0;
+    --chip:#f6e6d8; --heat-empty:#ecdccb;
+    --shadow:0 10px 28px rgba(190,130,95,.16);
+    --grad:radial-gradient(1100px 600px at 80% -10%,#ffe7cf,#fff6ee 55%);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--grad);color:var(--text);transition:background .45s ease,color .3s ease;
+    font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;padding:26px;min-height:100vh}
+  h1{font-size:22px;margin:0 0 2px;display:flex;align-items:center;gap:10px}
+  .sub{color:var(--muted);margin:0 0 6px;font-size:13px}
+  .note{color:var(--muted);font-size:11.5px;margin:0 0 20px;font-style:italic}
+  .badge{font-size:10px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(167,139,250,.16);color:var(--purple);border:1px solid rgba(167,139,250,.4)}
+  .wrap{max-width:860px;margin:0 auto}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+  @media(max-width:820px){.grid{grid-template-columns:1fr}}
+  .col{display:flex;flex-direction:column;gap:18px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;box-shadow:var(--shadow)}
+  .card h2{font-size:14px;margin:0 0 10px;display:flex;align-items:center;gap:8px}
+  .muted{color:var(--muted)}
+  .btn{background:linear-gradient(135deg,var(--accent),#e0653a);color:#fff;border:none;border-radius:9px;
+    padding:9px 14px;font-size:12px;font-weight:700;cursor:pointer;transition:.15s;white-space:nowrap}
+  .btn:hover{transform:translateY(-1px);filter:brightness(1.07)}
+  .btn.ai{background:linear-gradient(135deg,#a13bb0,#d873d3)}
+  .btn.ghost{background:transparent;border:1px solid var(--line);color:var(--text2)}
+  .btn.ghost:hover{border-color:var(--accent)}
+  .btn.sm{padding:5px 10px;font-size:11px}
+
+  /* entry editor */
+  .editing-banner{display:none;align-items:center;justify-content:space-between;gap:10px;
+    background:rgba(34,211,238,.08);border:1px solid rgba(34,211,238,.3);border-radius:9px;padding:6px 10px;margin-bottom:10px;font-size:11.5px}
+  .editing-banner.show{display:flex}
+  .moods{display:flex;gap:8px;margin:4px 0 12px}
+  .mood{flex:1;text-align:center;padding:9px 0;border-radius:10px;border:1px solid var(--line);background:var(--card2);
+    cursor:pointer;font-size:20px;position:relative;transition:.12s;user-select:none}
+  .mood:hover{border-color:var(--accent2);transform:translateY(-1px)}
+  .mood.sel{border-color:var(--accent);box-shadow:0 0 0 2px rgba(244,129,78,.3)}
+  .mood small{display:block;font-size:9px;color:var(--muted);margin-top:2px}
+  textarea.editor{width:100%;background:var(--card2);border:1px solid var(--line);border-radius:11px;padding:12px;
+    font:13px/1.6 inherit;color:var(--text);min-height:104px;resize:vertical;outline:none}
+  textarea.editor:focus{border-color:var(--accent)}
+  textarea.editor::placeholder{color:var(--muted)}
+  .tagrow{margin-top:10px}
+  .tagrow input{width:100%;background:var(--card2);border:1px solid var(--line);border-radius:9px;padding:8px 11px;
+    font-size:12px;color:var(--text);outline:none}
+  .tagrow input:focus{border-color:var(--accent)}
+  .tags{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+  .tag{background:var(--chip);border:1px solid var(--line);border-radius:999px;padding:3px 10px;font-size:11px;color:var(--text2)}
+  .erow{display:flex;justify-content:space-between;align-items:center;margin-top:12px;gap:10px}
+  .daterow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .daterow label{font-size:11px}
+  input[type=date]{background:var(--card2);border:1px solid var(--line);color:var(--text);border-radius:8px;
+    padding:6px 9px;font-size:12px;outline:none;color-scheme:dark;font-family:inherit}
+  input[type=date]:focus{border-color:var(--accent)}
+
+  /* past entries */
+  .pe{display:flex;gap:10px;align-items:center;padding:9px 6px;border-bottom:1px solid var(--line);
+    font-size:12.5px;cursor:pointer;border-radius:8px;transition:.12s}
+  .pe:last-child{border-bottom:none}
+  .pe:hover{background:var(--card2)}
+  .pe .em{font-size:18px;flex:none}
+  .pe .txt{flex:1;min-width:0}
+  .pe .txt .t1{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .pe .d{color:var(--muted);font-size:11px;margin-top:1px}
+  .pe.active{background:rgba(244,129,78,.1);border-color:transparent}
+  .empty{color:var(--muted);font-size:12.5px;font-style:italic;padding:8px 4px}
+
+  /* mood heatmap */
+  .heat{display:grid;grid-auto-flow:column;grid-template-rows:repeat(7,1fr);gap:4px;margin-top:6px}
+  .heat span{width:100%;aspect-ratio:1;border-radius:3px;background:var(--heat-empty);cursor:default;transition:background-color .25s ease}
+  .heat span.has{cursor:pointer}
+  .heat span.has:hover{outline:2px solid var(--accent2);outline-offset:1px}
+  .heat span.future{opacity:.12}
+  .legend{display:flex;gap:10px;margin-top:12px;font-size:11px;color:var(--muted);align-items:center;flex-wrap:wrap}
+  .legend i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:4px;vertical-align:-1px}
+  .stat{display:flex;gap:18px;margin-top:16px;flex-wrap:wrap}
+  .stat b{font-size:18px;display:block}
+  .stat span{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px}
+
+  /* topbar */
+  .topbar{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+  .actions{display:flex;gap:8px;flex:none}
+
+  /* AI reflection card */
+  .badge.ond{background:rgba(52,211,153,.16);color:var(--good);border-color:rgba(52,211,153,.4)}
+  .reflect{background:linear-gradient(135deg,rgba(197,133,245,.13),rgba(246,179,82,.07));border:1px solid rgba(197,133,245,.4);
+    border-radius:12px;padding:14px;min-height:60px}
+  .reflect p{margin:0 0 8px;font-size:13px;line-height:1.65}
+  .reflect .insight{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;margin:7px 0}
+  .reflect .insight .dot{color:var(--accent2);font-weight:800;flex:none}
+  .reflect .src{display:block;margin-top:10px;font-size:10.5px}
+  .reflect .src.ond{color:var(--good)} .reflect .src.cloud{color:var(--warn)}
+  .reflect .placeholder{color:var(--muted);font-size:12.5px;font-style:italic;line-height:1.6}
+  .spinner{display:inline-block;width:13px;height:13px;border:2px solid var(--muted);border-top-color:var(--purple);
+    border-radius:50%;animation:spin .7s linear infinite;vertical-align:-2px;margin-right:7px}
+  @keyframes spin{to{transform:rotate(360deg)}}
+
+  /* modal */
+  .modal{position:fixed;inset:0;z-index:40;display:none;align-items:center;justify-content:center;
+    background:rgba(5,8,18,.6);backdrop-filter:blur(4px)}
+  .modal.show{display:flex}
+  .modal .box{width:min(440px,92vw);background:var(--card);border:1px solid var(--line);border-radius:16px;
+    box-shadow:var(--shadow);padding:22px}
+  .modal h3{margin:0 0 6px;font-size:17px}
+  .modal p{color:var(--text2);font-size:13px;margin:8px 0}
+  .modal .warn-box{background:rgba(251,191,36,.1);border:1px solid rgba(251,191,36,.35);color:var(--warn);
+    padding:10px 12px;border-radius:10px;font-size:12px;margin:12px 0;line-height:1.5}
+  .modal input{width:100%;background:var(--card2);border:1px solid var(--line);color:var(--text);
+    padding:10px 12px;border-radius:10px;outline:none;margin:4px 0 2px;font-size:14px}
+  .modal input:focus{border-color:var(--accent)}
+  .modal .row{display:flex;gap:8px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap}
+  .modal a{color:var(--accent2)}
+  .modal .mut{color:var(--muted);font-size:11.5px}
+
+  /* lock overlay */
+  .lock{position:fixed;inset:0;z-index:60;display:none;align-items:center;justify-content:center;
+    background:radial-gradient(900px 500px at 50% 0%,#3a1c3a,#1a1124 60%)}
+  .lock.show{display:flex}
+  .lock .box{width:min(360px,92vw);text-align:center;padding:30px}
+  .lock .big{font-size:46px;margin-bottom:8px}
+  .lock h2{margin:0 0 4px;font-size:18px}
+  .lock input{width:170px;text-align:center;letter-spacing:7px;font-size:20px;background:var(--card2);
+    border:1px solid var(--line);color:var(--text);padding:11px;border-radius:11px;outline:none;margin:14px 0}
+  .lock input:focus{border-color:var(--accent)}
+  .lock .err{color:var(--danger);font-size:12px;min-height:16px;margin-bottom:6px}
+  .shake{animation:shake .3s}
+  @keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-7px)}75%{transform:translateX(7px)}}
+
+  /* search */
+  .search-row{position:relative;margin:-2px 0 10px}
+  .search-row input{width:100%;background:var(--card2);border:1px solid var(--line);border-radius:9px;
+    padding:7px 30px 7px 11px;font-size:12px;color:var(--text);outline:none}
+  .search-row input:focus{border-color:var(--accent)}
+  .search-clear{position:absolute;right:6px;top:50%;transform:translateY(-50%);background:none;border:none;
+    color:var(--muted);cursor:pointer;font-size:13px;line-height:1;padding:4px 6px;border-radius:6px;display:none}
+  .search-clear:hover{color:var(--text);background:var(--line)}
+  .search-clear.show{display:block}
+
+  /* AI reflection — extra sections */
+  .reflect .rsugg{margin:8px 0}
+  .reflect .rsugg-h{font-size:10.5px;font-weight:700;color:var(--accent);text-transform:uppercase;letter-spacing:.5px;margin-bottom:5px}
+  .reflect .raffirm{margin:10px 0;padding:9px 12px;border-radius:10px;background:rgba(197,133,245,.14);
+    border:1px solid rgba(197,133,245,.4);font-size:12.5px;font-style:italic;color:var(--text)}
+  .reflect .rquestion{margin:10px 0;padding:9px 12px;border-radius:10px;background:rgba(246,179,82,.1);
+    border:1px solid rgba(246,179,82,.34);font-size:12.5px;color:var(--text2)}
+  /* AI reflection — tidy hierarchy */
+  .reflect .rsum{margin:0 0 9px;font-size:13px;line-height:1.7}
+  .reflect .rsum.lead{color:var(--text);font-weight:500}
+  .reflect .rgroup{margin:11px 0;padding-top:11px;border-top:1px dashed var(--line)}
+  .reflect .rgh{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:var(--accent2);margin-bottom:6px}
+  .reflect-head{display:flex;align-items:center;gap:8px}
+  .reflect-head .sp{flex:1}
+  .copybtn{background:none;border:1px solid var(--line);color:var(--text2);border-radius:7px;padding:3px 9px;font-size:11px;cursor:pointer;display:none;font-weight:600}
+  .copybtn:hover{border-color:var(--accent);color:var(--text)}
+  .copybtn.show{display:inline-block}
+  .ai-hint{font-size:11px;margin-top:9px;line-height:1.5}
+  .ai-hint.ok{color:var(--good)} .ai-hint.warn{color:var(--warn)}
+  .hint-link{color:var(--accent2);cursor:pointer;text-decoration:underline;font-weight:600}
+
+  /* poetic tagline */
+  .tagline{font-size:14.5px;line-height:1.55;margin:9px 0 5px;max-width:600px;font-style:italic;font-weight:500;
+    color:var(--accent2);
+    background:linear-gradient(100deg,#f6b352,#f4814e 55%,#e879c6);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+
+  /* gentle entrance */
+  @keyframes rise{from{opacity:0;transform:translateY(9px)}to{opacity:1;transform:none}}
+  .card{animation:rise .45s ease both}
+  .mood.sel{transform:translateY(-1px) scale(1.05)}
+
+  /* responsive — phones */
+  @media(max-width:560px){
+    body{padding:14px}
+    h1{font-size:19px}
+    .topbar{flex-direction:column;align-items:stretch;gap:8px}
+    .actions{justify-content:flex-end}
+    .card{padding:13px}
+    .card h2{font-size:13px}
+    .moods{gap:6px}
+    .mood{font-size:19px;padding:10px 0}
+    .mood small{font-size:8.5px}
+    .stat{gap:14px}
+    .stat b{font-size:16px}
+    .modal .box{padding:18px}
+    .lock input{width:150px}
+    .tagline{font-size:13.5px}
+    .pe .d{font-size:10.5px}
+  }
+
+  /* trend chart */
+  .trend{width:100%;height:150px;display:block;margin-top:4px}
+  .trend .grid-line{stroke:var(--line);stroke-width:1;opacity:.55}
+  .trend .axis-label{fill:var(--muted);font-size:9px}
+  .trend .empty-label{fill:var(--muted);font-size:11px;font-style:italic}
+  .trend polyline{fill:none;stroke:var(--accent2);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+  .trend-range{display:flex;gap:6px;margin-top:8px}
+  .trend-range button{font-size:11px;background:var(--card2);border:1px solid var(--line);color:var(--text2);
+    padding:4px 11px;border-radius:999px;cursor:pointer;transition:.12s}
+  .trend-range button:hover{border-color:var(--accent)}
+  .trend-range button.on{border-color:var(--accent);color:var(--text);background:rgba(244,129,78,.12)}
+
+  /* insights (offline patterns) */
+  .ins{display:flex;flex-direction:column;gap:10px}
+  .ins-row{display:flex;align-items:center;gap:10px;font-size:12.5px}
+  .ins-row .k{color:var(--muted);min-width:104px;flex:none}
+  .ins-row .v{color:var(--text);font-weight:600}
+  .ins-tags{display:flex;gap:6px;flex-wrap:wrap}
+  .ins-empty{color:var(--muted);font-size:12px;font-style:italic}
+
+  /* load more */
+  .loadmore{text-align:center;margin-top:12px}
+
+  /* reflection history */
+  .rhist{margin-top:14px}
+  .rhist .rhead{font-size:10px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);margin-bottom:8px}
+  .ritem{display:flex;align-items:center;gap:9px;padding:7px 9px;border:1px solid var(--line);border-radius:9px;
+    background:var(--card2);margin-bottom:6px;cursor:pointer;transition:.12s}
+  .ritem:hover{border-color:var(--accent)}
+  .ritem .rmeta{font-size:10.5px;color:var(--muted);flex:none;display:flex;align-items:center;gap:6px}
+  .ritem .rsnip{flex:1;min-width:0;font-size:12px;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ritem .rdel{flex:none;color:var(--muted);font-size:12px;padding:2px 6px;border-radius:6px}
+  .ritem .rdel:hover{color:var(--danger);background:rgba(248,113,113,.12)}
+  .rsrc{font-size:9px;font-weight:700;padding:1px 6px;border-radius:999px}
+  .rsrc.ond{background:rgba(52,211,153,.16);color:var(--good)}
+  .rsrc.cloud{background:rgba(251,191,36,.16);color:var(--warn)}
+
+  /* ===== animations & theme transitions ===== */
+  .card,.modal .box,.btn,.tag,.mood,.heat span,.pe,.ritem,.prompt-chip,input,textarea{
+    transition:background-color .35s ease,border-color .3s ease,color .3s ease}
+  .modal{opacity:0;transition:opacity .2s ease}
+  .modal.show{opacity:1}
+  @keyframes pop{from{opacity:0;transform:translateY(10px) scale(.97)}to{opacity:1;transform:none}}
+  .modal.show .box{animation:pop .26s cubic-bezier(.2,.8,.2,1)}
+  @keyframes fadeIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+  #reflectBox.reveal{animation:fadeIn .38s ease}
+  .lock.show .box{animation:pop .3s cubic-bezier(.2,.8,.2,1)}
+  .tagline{background-size:220% auto;animation:shimmer 8s ease-in-out infinite}
+  @keyframes shimmer{0%,100%{background-position:0% 50%}50%{background-position:100% 50%}}
+
+  /* writing prompt */
+  .prompt-chip{display:flex;align-items:center;gap:8px;background:var(--card2);border:1px dashed var(--line);
+    border-radius:10px;padding:7px 10px;margin:2px 0 10px;font-size:12px;color:var(--text2)}
+  .prompt-chip .pq{flex:1;font-style:italic}
+  .prompt-chip button{background:none;border:none;color:var(--muted);cursor:pointer;font-size:13px;padding:2px 5px;border-radius:6px}
+  .prompt-chip button:hover{color:var(--accent);background:var(--line)}
+
+  /* char counter */
+  .charcount{font-size:10.5px;color:var(--muted);text-align:right;margin-top:5px;min-height:13px}
+
+  /* clickable tags (filter) */
+  .ptag{cursor:pointer}
+  .d .ptag:hover{color:var(--accent);text-decoration:underline}
+  .tag.ptag:hover{border-color:var(--accent);color:var(--text)}
+
+  /* on this day */
+  .otd-list .pe{padding:7px 6px}
+
+  /* confetti (streak milestone) */
+  .confetti{position:fixed;top:-14px;width:9px;height:14px;z-index:55;pointer-events:none;border-radius:2px}
+  @keyframes fall{to{transform:translateY(104vh) rotate(600deg);opacity:.15}}
+
+  @media (prefers-reduced-motion: reduce){
+    *,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}
+  }
+
+  /* focus visibility (a11y) */
+  .btn:focus-visible,.mood:focus-visible,input:focus-visible,textarea:focus-visible,.pe:focus-visible,
+  .search-clear:focus-visible,.copybtn:focus-visible,.trend-range button:focus-visible,.ptag:focus-visible,
+  .prompt-chip button:focus-visible,.ritem:focus-visible{outline:2px solid var(--accent2);outline-offset:2px}
+
+  /* print — save reflection as PDF */
+  #printArea{display:none}
+  @media print{
+    body{background:#fff;color:#000;padding:0}
+    body.print-mode > *:not(#printArea){display:none!important}
+    #printArea{display:block;padding:26px;color:#000;font:14px/1.6 -apple-system,Segoe UI,Roboto,sans-serif}
+    #printArea h1{font-size:20px;margin:0 0 2px}
+    #printArea .psub{color:#555;font-size:12px;margin-bottom:16px}
+    #printArea p{color:#111;margin:0 0 9px}
+    #printArea .insight{display:flex;gap:8px;margin:6px 0;color:#111}
+    #printArea .insight .dot{color:#555;font-weight:800}
+    #printArea .rgh,#printArea .rsugg-h{color:#666;font-size:11px;text-transform:uppercase;letter-spacing:.5px;margin:12px 0 5px}
+    #printArea .rgroup{border-top:1px solid #ddd;padding-top:10px;margin-top:10px}
+    #printArea .raffirm{background:#f6f0ff;border:1px solid #e3d9f5;border-radius:8px;padding:9px 11px;margin:10px 0;font-style:italic}
+    #printArea .rquestion{background:#fff7e6;border:1px solid #f0e2c4;border-radius:8px;padding:9px 11px;margin:10px 0}
+    #printArea .src{display:block;margin-top:12px;color:#888;font-size:10px}
+  }
+
+  /* toast */
+  .toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(20px);opacity:0;
+    background:var(--card);border:1px solid var(--line);color:var(--text);padding:11px 16px;border-radius:11px;
+    box-shadow:var(--shadow);z-index:50;transition:.25s;font-size:13px;max-width:90vw}
+  .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+  .toast.warn{border-color:var(--warn)} .toast.err{border-color:var(--danger)}
+
+  ::-webkit-scrollbar{width:9px;height:9px}
+  ::-webkit-scrollbar-thumb{background:#4a3358;border-radius:9px}
+  ::-webkit-scrollbar-track{background:transparent}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="topbar">
+      <div>
+        <h1>🌇 Senja <span style="font-weight:400;font-size:12px;color:var(--muted)">· mood journal</span></h1>
+        <p class="tagline">Di penghujung hari, saat langit perlahan berubah jingga — singgahlah sejenak. Tuangkan rasa, baca irama hatimu, dan berdamai dengan hari yang telah kau lalui.</p>
+        <p class="sub">Capture how your day felt, track your mood, see your rhythms, and get a gentle weekly AI reflection.</p>
+      </div>
+      <div class="actions">
+        <button class="btn sm" id="demoBtnTop" title="Load sample journal data">🎬 Demo</button>
+        <button class="btn ghost sm" id="themeBtn" title="Toggle light / dark" aria-label="Toggle light or dark theme">🌙</button>
+        <button class="btn ghost sm" id="dataBtn" title="Export / Import data">💾 Data</button>
+        <button class="btn ghost sm" id="pinBtn" title="PIN lock">🔒 PIN</button>
+        <button class="btn ghost sm" id="aiBtn" title="AI settings (Gemini key)">⚙️ AI</button>
+      </div>
+    </div>
+    <p class="note">🔒 Everything is stored locally on this device (localStorage). AI reflection runs <b>on-device first</b> — your journal content stays on your device whenever possible.</p>
+
+    <div class="grid">
+      <!-- LEFT -->
+      <div class="col">
+        <!-- editor -->
+        <div class="card">
+          <h2>✍️ New journal</h2>
+          <div class="daterow">
+            <label class="muted" for="entryDate">Date</label>
+            <input type="date" id="entryDate" />
+            <span class="muted" style="font-size:11px">You can add multiple journals per day.</span>
+          </div>
+          <div class="muted" style="font-size:11px;margin:10px 0 4px">How are you feeling?</div>
+          <div class="moods" id="moods"></div>
+          <div class="prompt-chip"><span class="pq" id="promptText"></span><button id="promptShuffle" title="Another prompt" aria-label="Show another writing prompt">🔀</button></div>
+          <textarea class="editor" id="entryText" aria-label="Journal text" placeholder="Write anything you feel or experienced… (tulis bebas pakai Bahasa Indonesia)"></textarea>
+          <div class="charcount" id="charCount" aria-live="polite"></div>
+          <div class="tagrow">
+            <input id="entryTags" autocomplete="off" aria-label="Tags, comma separated" placeholder="Tags (comma-separated) — e.g. coding, lega, healing" />
+            <div class="tags" id="tagPreview"></div>
+          </div>
+          <div class="erow">
+            <span class="muted" style="font-size:11px" id="saveHint">🔒 saved locally</span>
+            <button class="btn" id="saveEntry">Save journal</button>
+          </div>
+        </div>
+
+        <!-- on this day -->
+        <div class="card otd" id="otdCard" style="display:none">
+          <h2>🕯️ On this day</h2>
+          <div class="otd-list" id="otdList"></div>
+        </div>
+
+        <!-- past entries -->
+        <div class="card">
+          <h2>🗂️ Past journals <span class="badge" id="entryCount" style="background:rgba(244,129,78,.16);color:var(--accent2);border-color:rgba(246,179,82,.4)">0</span></h2>
+          <div class="search-row">
+            <input id="searchInput" autocomplete="off" aria-label="Search journals" placeholder="🔎 Search text, tag, mood, or date…" />
+            <button class="search-clear" id="searchClear" title="Clear search" aria-label="Clear search">✕</button>
+          </div>
+          <div id="pastList"></div>
+        </div>
+      </div>
+
+      <!-- RIGHT -->
+      <div class="col">
+        <!-- mood heatmap -->
+        <div class="card">
+          <h2>📊 Mood map <span class="muted" style="font-weight:400;font-size:11px" id="heatRange"></span></h2>
+          <div class="heat" id="heat"></div>
+          <div class="legend">
+            mood:
+            <span><i style="background:var(--m1)"></i>bad</span>
+            <span><i style="background:var(--m2)"></i>poor</span>
+            <span><i style="background:var(--m3)"></i>okay</span>
+            <span><i style="background:var(--m4)"></i>good</span>
+            <span><i style="background:var(--m5)"></i>great</span>
+            <span style="margin-left:auto"><i style="background:var(--heat-empty)"></i>none</span>
+          </div>
+          <div class="stat" id="stats"></div>
+        </div>
+
+        <!-- mood trend -->
+        <div class="card">
+          <h2>📈 Mood trend <span class="muted" style="font-weight:400;font-size:11px" id="trendRangeLabel"></span></h2>
+          <svg class="trend" id="trendChart"></svg>
+          <div class="trend-range" id="trendRange"></div>
+        </div>
+
+        <!-- your rhythms (offline insights) -->
+        <div class="card">
+          <h2>🎐 Your Rhythms</h2>
+          <div id="insights"></div>
+        </div>
+
+        <!-- AI reflection -->
+        <div class="card">
+          <h2 class="reflect-head">✨ Weekly reflection <span class="badge ond" id="aiModeBadge">checking AI…</span><span class="sp"></span><button class="copybtn" id="reflectCopy" title="Copy reflection" aria-label="Copy reflection">📋 Copy</button><button class="copybtn" id="reflectPrint" title="Save as PDF / print" aria-label="Print or save reflection as PDF" style="margin-left:6px">🖨️ PDF</button></h2>
+          <div class="reflect" id="reflectBox">
+            <div class="placeholder">Click the button below to summarize your mood &amp; journal from the <b>last 7 days</b>. Processed on-device first, so your content stays private.</div>
+          </div>
+          <div style="text-align:right;margin-top:10px">
+            <button class="btn ai" id="reflectBtn">✨ Generate this week's reflection</button>
+          </div>
+          <div class="ai-hint" id="aiHint" aria-live="polite"></div>
+          <div class="rhist" id="reflectHistory"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Gemini API key modal -->
+  <div class="modal" id="keyModal">
+    <div class="box">
+      <h3>⚙️ Gemini API key (fallback)</h3>
+      <p>Reflection runs <b>on-device first</b> (no data sent). This key is only a <b>fallback</b> for when your browser/device doesn't support on-device AI yet.</p>
+      <div class="warn-box">⚠️ Privacy: if Gemini is used, <b>your last 7 days of journal content is sent to Google's servers</b>. Don't write sensitive data. You'll still be asked to confirm each time.</div>
+      <input id="apiKey" type="password" aria-label="Gemini API key" placeholder="AIza..." />
+      <div class="mut">Get a free key at Google AI Studio (aistudio.google.com/apikey). Stored only in your browser.</div>
+      <div class="row">
+        <button class="btn ghost" id="keyClear">Clear key</button>
+        <button class="btn ghost" id="keyCancel">Cancel</button>
+        <button class="btn" id="keySave">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PIN modal -->
+  <div class="modal" id="pinModal">
+    <div class="box">
+      <h3>🔒 PIN lock</h3>
+      <p>Add a PIN so your journal doesn't open immediately when the app launches. It also <b>auto-locks after 5 minutes</b> of inactivity.</p>
+      <div class="warn-box">ℹ️ This is <b>light privacy</b> on the browser side, <b>not strong encryption</b>. Data is still stored as-is in this device's localStorage.</div>
+      <input id="pinNew" type="password" inputmode="numeric" aria-label="New PIN" placeholder="New PIN (4–8 digits)" maxlength="8" />
+      <input id="pinConfirm" type="password" inputmode="numeric" aria-label="Repeat PIN" placeholder="Repeat PIN" maxlength="8" />
+      <div class="row">
+        <button class="btn ghost" id="pinRemove">Remove PIN</button>
+        <button class="btn ghost" id="pinCancel">Cancel</button>
+        <button class="btn" id="pinSave">Save PIN</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Data export/import modal -->
+  <div class="modal" id="dataModal">
+    <div class="box">
+      <h3>💾 Journal data</h3>
+      <p>Back up or move your journal as a JSON file. The file is read/written <b>locally</b> — nothing is uploaded.</p>
+      <div class="row" style="justify-content:flex-start">
+        <button class="btn" id="exportBtn">⬇️ Export JSON</button>
+        <button class="btn ghost" id="importBtn">⬆️ Import JSON</button>
+        <input type="file" id="importFile" accept="application/json,.json" hidden>
+      </div>
+      <div class="mut" style="margin-top:12px">Current total: <b id="dataCount">0</b> journals. Import will <b>merge</b> journals from the file into your existing data.</div>
+      <div class="row"><button class="btn ghost" id="dataClose">Close</button></div>
+    </div>
+  </div>
+
+  <!-- Demo / reset modal -->
+  <div class="modal" id="demoModal">
+    <div class="box">
+      <h3>🎬 Demo &amp; reset</h3>
+      <p>Quickly fill the app with sample journals to explore — or wipe everything to start fresh.</p>
+      <div class="row" style="justify-content:flex-start">
+        <button class="btn" id="demoBtn">🎬 Load demo data</button>
+        <button class="btn ghost" id="clearBtn" style="border-color:rgba(248,113,113,.45);color:var(--danger)">🗑️ Clear all data</button>
+      </div>
+      <div class="mut" style="margin-top:12px">Demo adds ~30 sample journals across 8 weeks. Clear removes all journals &amp; saved reflections.</div>
+      <div class="row"><button class="btn ghost" id="demoClose">Close</button></div>
+    </div>
+  </div>
+
+  <!-- Detail / edit journal modal -->
+  <div class="modal" id="detailModal">
+    <div class="box">
+      <h3>🗒️ Journal</h3>
+      <p class="mut" id="detailDate" style="margin:0 0 8px"></p>
+      <div class="muted" style="font-size:11px;margin-bottom:4px">Mood</div>
+      <div class="moods" id="detailMoods"></div>
+      <textarea class="editor" id="detailText" aria-label="Journal text" style="min-height:120px"></textarea>
+      <div class="tagrow" style="margin-top:10px"><input id="detailTags" autocomplete="off" aria-label="Tags, comma separated" placeholder="Tags (comma-separated)" /></div>
+      <div class="row">
+        <button class="btn ghost" id="detailDelete">Delete</button>
+        <button class="btn ghost" id="detailClose">Close</button>
+        <button class="btn" id="detailSave">Save changes</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Lock overlay -->
+  <div class="lock" id="lockScreen">
+    <div class="box">
+      <div class="big">🔒</div>
+      <h2>Journal locked</h2>
+      <p class="muted" style="font-size:12.5px">Enter your PIN to unlock.</p>
+      <div><input id="lockInput" type="password" inputmode="numeric" aria-label="PIN" maxlength="8" /></div>
+      <div class="err" id="lockErr"></div>
+      <button class="btn" id="lockBtn">Unlock</button>
+    </div>
+  </div>
+
+  <!-- print container (filled on demand) -->
+  <div id="printArea" aria-hidden="true"></div>
+
+<script>
+/* ===================== KONFIG MOOD ===================== */
+/* label = UI (English) · labelId = dipakai di prompt AI biar output Bahasa Indonesia tetap natural */
+var MOODS = [
+  null, // index 0 unused so mood level == index
+  { lvl:1, emoji:"😣", label:"bad",   labelId:"buruk",  color:"var(--m1)" },
+  { lvl:2, emoji:"😕", label:"poor",  labelId:"kurang", color:"var(--m2)" },
+  { lvl:3, emoji:"😐", label:"okay",  labelId:"biasa",  color:"var(--m3)" },
+  { lvl:4, emoji:"🙂", label:"good",  labelId:"baik",   color:"var(--m4)" },
+  { lvl:5, emoji:"😄", label:"great", labelId:"senang", color:"var(--m5)" }
+];
+var DAYS_ID   = ["Minggu","Senin","Selasa","Rabu","Kamis","Jumat","Sabtu"];
+var MONTHS_ID = ["Januari","Februari","Maret","April","Mei","Juni","Juli","Agustus","September","Oktober","November","Desember"];
+var HEAT_WEEKS = 18; // ~4 bulan
+
+/* ===================== STATE & STORAGE ===================== */
+/* Model data: ARRAY catatan -> banyak catatan per hari.
+   { id, date:"YYYY-MM-DD", ts: epoch_ms, mood:1..5, text, tags:[] } */
+var STORE_KEY = "jm_entries";
+var entries = loadEntries();          // array catatan
+var draftMood = 0;                    // mood editor catatan baru (0 = belum pilih)
+var searchQuery = "";                 // filter daftar (lowercase)
+var editId = null;                    // id catatan yang dibuka di modal detail
+var editMood = 0;                     // mood di modal detail
+var PAGE_SIZE = 8, shown = PAGE_SIZE; // pagination daftar catatan
+
+function loadEntries(){
+  try{
+    var raw = localStorage.getItem(STORE_KEY); if(!raw) return [];
+    var d = JSON.parse(raw);
+    if(Array.isArray(d)) return d;
+    // migrasi format lama (map by date) -> array
+    return Object.keys(d).map(function(k){ var e=d[k]||{}; return mkEntry(e.date||k, e.mood, e.text, e.tags); });
+  }catch(e){ return []; }
+}
+function persist(){
+  try{ localStorage.setItem(STORE_KEY, JSON.stringify(entries)); }
+  catch(e){ toast("Storage is full — your latest change may not be saved.","err"); }
+}
+function newId(){ return "e"+Date.now().toString(36)+Math.random().toString(36).slice(2,7); }
+function mkEntry(date, mood, text, tags, ts){
+  return { id:newId(), date:date, ts:ts||Date.parse(date+"T12:00:00")||Date.now(), mood:mood, text:text||"", tags:tags||[] };
+}
+
+/* ===================== UTIL TANGGAL ===================== */
+function pad2(n){ return n<10 ? "0"+n : ""+n; }
+function todayStr(){ var d=new Date(); return d.getFullYear()+"-"+pad2(d.getMonth()+1)+"-"+pad2(d.getDate()); }
+function parseDate(s){ var p=s.split("-"); return new Date(+p[0], +p[1]-1, +p[2]); }
+function fmtLong(s){ var d=parseDate(s); return DAYS_ID[d.getDay()]+", "+d.getDate()+" "+MONTHS_ID[d.getMonth()]; }
+function fmtShort(s){ var d=parseDate(s); return d.getDate()+" "+MONTHS_ID[d.getMonth()].slice(0,3); }
+function fmtTime(ts){ var d=new Date(ts); return pad2(d.getHours())+":"+pad2(d.getMinutes()); }
+function addDays(d, n){ var x=new Date(d.getTime()); x.setDate(x.getDate()+n); return x; }
+function keyOf(d){ return d.getFullYear()+"-"+pad2(d.getMonth()+1)+"-"+pad2(d.getDate()); }
+
+/* ===================== HELPER DATA ===================== */
+function entriesByDate(){ var m={}; entries.forEach(function(e){ (m[e.date]=m[e.date]||[]).push(e); }); return m; }
+function dayAvgMood(list){ var s=0; list.forEach(function(e){ s+=e.mood; }); return s/list.length; }
+function entryById(id){ for(var i=0;i<entries.length;i++) if(entries[i].id===id) return entries[i]; return null; }
+function sortedEntries(){ return entries.slice().sort(function(a,b){ return b.ts-a.ts; }); } // terbaru dulu
+
+/* ===================== EDITOR (CATATAN BARU) ===================== */
+/* mood picker generik: dipakai editor baru & modal detail */
+function buildMoodPicker(boxId, current, onPick){
+  var box=document.getElementById(boxId); box.innerHTML="";
+  for(var i=1;i<=5;i++){
+    (function(m){
+      var el=document.createElement("div");
+      el.className="mood"+(current===m.lvl?" sel":"");
+      el.innerHTML=m.emoji+"<small>"+m.label+"</small>";
+      el.title=m.label;
+      el.setAttribute("role","button");
+      el.setAttribute("tabindex","0");
+      el.setAttribute("aria-label","Mood: "+m.label);
+      el.setAttribute("aria-pressed", current===m.lvl?"true":"false");
+      el.onclick=function(){ onPick(m.lvl); };
+      el.onkeydown=function(ev){ if(ev.key==="Enter"||ev.key===" "){ ev.preventDefault(); onPick(m.lvl); } };
+      box.appendChild(el);
+    })(MOODS[i]);
+  }
+}
+function renderEditorMood(){ buildMoodPicker("moods", draftMood, function(l){ draftMood=l; renderEditorMood(); saveDraft(); }); }
+function renderDetailMood(){ buildMoodPicker("detailMoods", editMood, function(l){ editMood=l; renderDetailMood(); }); }
+function parseTags(str){
+  return (str||"").split(",").map(function(s){ return s.replace(/^#/,"").trim(); })
+    .filter(function(s){ return s.length>0; });
+}
+function renderTagPreview(){
+  var tags=parseTags(document.getElementById("entryTags").value);
+  document.getElementById("tagPreview").innerHTML =
+    tags.map(function(t){ return '<span class="tag"># '+escapeHtml(t)+'</span>'; }).join("");
+}
+function resetEditor(){
+  draftMood = 0;
+  document.getElementById("entryDate").value = todayStr();
+  document.getElementById("entryDate").max = todayStr();
+  document.getElementById("entryText").value = "";
+  document.getElementById("entryTags").value = "";
+  renderEditorMood(); renderTagPreview(); updateCharCount();
+}
+function saveNewEntry(){
+  var date=document.getElementById("entryDate").value || todayStr();
+  var text=document.getElementById("entryText").value.trim();
+  if(date>todayStr()){ toast("Date can't be in the future.","warn"); return; }
+  if(!draftMood){ toast("Pick a mood first 🙂","warn"); return; }
+  if(!text){ toast("Write something before saving.","warn"); return; }
+  var ts = (date===todayStr()) ? Date.now() : (Date.parse(date+"T12:00:00")||Date.now());
+  var prevStreak=computeStats().streak||0;
+  entries.push({ id:newId(), date:date, ts:ts, mood:draftMood, text:text, tags:parseTags(document.getElementById("entryTags").value) });
+  persist();
+  resetEditor();           // auto-clear -> siap nulis catatan berikutnya
+  clearDraft();
+  renderAll();
+  var newStreak=computeStats().streak||0;
+  if(newStreak>prevStreak && MILESTONES.indexOf(newStreak)>=0){ celebrate(newStreak); }
+  else { toast("Journal saved ✓"); }
+}
+
+/* ===================== DAFTAR CATATAN ===================== */
+function matchesSearch(e){
+  if(!searchQuery) return true;
+  var hay=(e.text+" "+((e.tags||[]).join(" "))+" "+fmtLong(e.date)+" "+MOODS[e.mood].label).toLowerCase();
+  return hay.indexOf(searchQuery)>=0;
+}
+function renderPastEntries(){
+  var all=sortedEntries();
+  document.getElementById("entryCount").textContent = all.length;
+  var box=document.getElementById("pastList");
+  if(!all.length){
+    box.innerHTML='<div class="empty">No journals yet. Write your first one above ✍️'+
+      '<br><button class="btn ghost sm" id="seedBtn" style="margin-top:10px">✨ Load 4 samples</button></div>';
+    var sb=document.getElementById("seedBtn"); if(sb) sb.onclick=seedSamples;
+    return;
+  }
+  var list=all.filter(matchesSearch);
+  if(!list.length){ box.innerHTML='<div class="empty">No journals match "'+escapeHtml(searchQuery)+'".</div>'; return; }
+  var page=list.slice(0, shown);
+  box.innerHTML = page.map(function(e){
+    var m=MOODS[e.mood]||MOODS[3];
+    var snippet=e.text.replace(/\s+/g," ").slice(0,60)+(e.text.length>60?"…":"");
+    var tagHtml=(e.tags&&e.tags.length)?" · "+e.tags.map(function(t){ return '<span class="ptag" data-tag="'+escapeHtml(t)+'"># '+escapeHtml(t)+'</span>'; }).join(" "):"";
+    return '<div class="pe" data-id="'+e.id+'">'+
+      '<span class="em" title="'+m.label+'">'+m.emoji+'</span>'+
+      '<div class="txt"><div class="t1">'+escapeHtml(snippet)+'</div>'+
+      '<div class="d">'+fmtLong(e.date)+" · "+fmtTime(e.ts)+tagHtml+'</div></div></div>';
+  }).join("");
+  if(list.length>shown){
+    box.innerHTML += '<div class="loadmore"><button class="btn ghost sm" id="loadMore">Show more ('+(list.length-shown)+' left)</button></div>';
+    var lm=document.getElementById("loadMore"); if(lm) lm.onclick=function(){ shown+=PAGE_SIZE; renderPastEntries(); };
+  }
+  Array.prototype.forEach.call(box.querySelectorAll(".pe"), function(el){
+    el.onclick=function(){ openDetail(el.getAttribute("data-id")); };
+  });
+  wireTags(box);
+}
+
+/* ===================== MODAL DETAIL / EDIT ===================== */
+function openDetail(id){
+  var e=entryById(id); if(!e) return;
+  editId=id; editMood=e.mood;
+  document.getElementById("detailDate").textContent = fmtLong(e.date)+" · "+fmtTime(e.ts);
+  document.getElementById("detailText").value = e.text;
+  document.getElementById("detailTags").value = (e.tags||[]).join(", ");
+  renderDetailMood();
+  document.getElementById("detailModal").classList.add("show");
+}
+function closeDetail(){ document.getElementById("detailModal").classList.remove("show"); editId=null; }
+function saveDetail(){
+  var e=entryById(editId); if(!e){ closeDetail(); return; }
+  var text=document.getElementById("detailText").value.trim();
+  if(!editMood){ toast("Pick a mood first.","warn"); return; }
+  if(!text){ toast("Journal can't be empty.","warn"); return; }
+  e.mood=editMood; e.text=text; e.tags=parseTags(document.getElementById("detailTags").value);
+  persist(); closeDetail(); renderAll(); toast("Journal updated ✓");
+}
+function deleteDetail(){
+  if(!editId) return;
+  if(!confirm("Delete this journal? This can't be undone.")) return;
+  entries=entries.filter(function(e){ return e.id!==editId; });
+  persist(); closeDetail(); renderAll(); toast("Journal deleted.");
+}
+
+/* ===================== HEATMAP (rata-rata per hari) ===================== */
+function renderHeatmap(){
+  var heat=document.getElementById("heat"); heat.innerHTML="";
+  var byDate=entriesByDate();
+  var today=parseDate(todayStr());
+  var end=addDays(today, 6 - today.getDay());          // Sabtu minggu ini -> kolom penuh
+  var start=addDays(end, -(HEAT_WEEKS*7 - 1));          // mulai dari Minggu
+  var todayKey=todayStr();
+  for(var d=new Date(start.getTime()); d<=end; d=addDays(d,1)){
+    var k=keyOf(d), list=byDate[k];
+    var s=document.createElement("span");
+    var future = k>todayKey;
+    if(future){ s.className="future"; }
+    else if(list && list.length){
+      var avg=Math.max(1, Math.min(5, Math.round(dayAvgMood(list))));
+      s.className="has"; s.style.background=MOODS[avg].color;
+      s.title=fmtLong(k)+" · "+list.length+" journals · avg "+MOODS[avg].emoji+" "+MOODS[avg].label;
+      (function(key){ s.onclick=function(){ filterByDate(key); }; })(k);
+    } else { s.title=fmtLong(k)+" · no journal"; }
+    heat.appendChild(s);
+  }
+  document.getElementById("heatRange").textContent =
+    "— "+fmtShort(keyOf(start))+" to "+fmtShort(todayStr());
+}
+function filterByDate(k){
+  var label=fmtLong(k);
+  document.getElementById("searchInput").value=label;
+  searchQuery=label.toLowerCase();
+  shown=PAGE_SIZE; updateSearchClear();
+  renderPastEntries();
+  window.scrollTo({top:0,behavior:"smooth"});
+}
+function setSearch(q){
+  document.getElementById("searchInput").value=q;
+  searchQuery=q.trim().toLowerCase();
+  shown=PAGE_SIZE; updateSearchClear(); renderPastEntries();
+}
+function updateSearchClear(){
+  document.getElementById("searchClear").classList.toggle("show", !!document.getElementById("searchInput").value);
+}
+
+/* ===================== STATISTIK ===================== */
+function computeStats(){
+  var total=entries.length;
+  if(!total) return { total:0 };
+  var sum=0, positive=0;
+  entries.forEach(function(e){ sum+=e.mood; if(e.mood>=4) positive++; });
+  var avg=sum/total;
+  var avgMood=MOODS[Math.max(1,Math.min(5,Math.round(avg)))];
+  // streak: hari berturut ada >=1 catatan sampai hari ini (toleran: kalau hari ini kosong, mulai dari kemarin)
+  var byDate=entriesByDate();
+  var cur=parseDate(todayStr());
+  if(!byDate[keyOf(cur)]) cur=addDays(cur,-1);
+  var streak=0;
+  while(byDate[keyOf(cur)]){ streak++; cur=addDays(cur,-1); }
+  return { total:total, avg:avg, avgMood:avgMood, streak:streak, positivePct:Math.round(positive/total*100) };
+}
+function renderStats(){
+  var st=computeStats();
+  var box=document.getElementById("stats");
+  if(!st.total){ box.innerHTML='<div class="muted" style="font-size:12px">No data yet. Stats appear after your first entry.</div>'; return; }
+  box.innerHTML =
+    '<div><b>'+st.avgMood.emoji+' '+st.avgMood.label+'</b><span>average mood</span></div>'+
+    '<div><b>'+st.streak+' days</b><span>writing streak</span></div>'+
+    '<div><b>'+st.positivePct+'%</b><span>positive mood</span></div>';
+}
+
+/* ===================== INSIGHTS OFFLINE (tanpa AI) ===================== */
+function computeInsights(){
+  if(entries.length<3) return null;
+  // rata-rata mood per hari-dalam-seminggu
+  var wd={}; entries.forEach(function(e){ var dow=parseDate(e.date).getDay(); (wd[dow]=wd[dow]||[]).push(e.mood); });
+  var best=null, worst=null;
+  Object.keys(wd).forEach(function(k){
+    var arr=wd[k], avg=arr.reduce(function(a,b){return a+b;},0)/arr.length;
+    if(!best||avg>best.avg) best={dow:+k, avg:avg};
+    if(!worst||avg<worst.avg) worst={dow:+k, avg:avg};
+  });
+  // tag tersering
+  var tg={}; entries.forEach(function(e){ (e.tags||[]).forEach(function(t){ tg[t]=(tg[t]||0)+1; }); });
+  var topTags=Object.keys(tg).sort(function(a,b){return tg[b]-tg[a];}).slice(0,5).map(function(t){ return {t:t, n:tg[t]}; });
+  // pola waktu hari (pagi <11, siang 11-16, malam >=17)
+  var tod={pagi:[],siang:[],malam:[]};
+  entries.forEach(function(e){ var h=new Date(e.ts).getHours(); var b=h<11?"pagi":(h<17?"siang":"malam"); tod[b].push(e.mood); });
+  var todBest=null;
+  Object.keys(tod).forEach(function(k){ var a=tod[k]; if(a.length>=2){ var av=a.reduce(function(x,y){return x+y;},0)/a.length; if(!todBest||av>todBest.avg) todBest={part:k,avg:av}; } });
+  // streak terpanjang sepanjang masa
+  var uniq=Object.keys(entriesByDate()).sort();
+  var longest=0, run=0, prev=null;
+  uniq.forEach(function(k){ if(prev && keyOf(addDays(parseDate(prev),1))===k) run++; else run=1; if(run>longest) longest=run; prev=k; });
+  // kata tersering (buang stopword)
+  var STOPW={yang:1,dan:1,untuk:1,dengan:1,ini:1,itu:1,ada:1,aku:1,kamu:1,saya:1,tidak:1,juga:1,masih:1,sudah:1,banyak:1,lebih:1,biar:1,sama:1,agak:1,hari:1,bikin:1,jadi:1,kalau:1,tapi:1,atau:1,buat:1,terus:1,banget:1,udah:1,nggak:1,gak:1,dari:1,akan:1,saat:1,karena:1,supaya:1,sangat:1,lagi:1,pada:1,dalam:1,kita:1,mereka:1,bisa:1,harus:1,seperti:1,setelah:1,semua:1,lumayan:1};
+  var wc={};
+  entries.forEach(function(e){ (e.text.toLowerCase().match(/[a-zà-ÿ']+/g)||[]).forEach(function(w){ if(w.length>=4 && !STOPW[w]) wc[w]=(wc[w]||0)+1; }); });
+  var topWords=Object.keys(wc).sort(function(a,b){return wc[b]-wc[a];}).filter(function(w){return wc[w]>=2;}).slice(0,4).map(function(w){ return {w:w, n:wc[w]}; });
+  return { best:best, worst:worst, topTags:topTags, sameDay:(best&&worst&&best.dow===worst.dow), timeOfDay:todBest, longestStreak:longest, topWords:topWords };
+}
+var DOW_EN=["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
+function moodEmojiOf(avg){ var m=Math.max(1,Math.min(5,Math.round(avg))); return MOODS[m].emoji+" "+MOODS[m].label; }
+function renderInsights(){
+  var box=document.getElementById("insights");
+  var ins=computeInsights();
+  if(!ins){ box.innerHTML='<div class="ins-empty">Add at least 3 journals to reveal your rhythms.</div>'; return; }
+  var TOD_EN={pagi:"Mornings",siang:"Afternoons",malam:"Evenings"};
+  var html='<div class="ins">';
+  html+='<div class="ins-row"><span class="k">Best day</span><span class="v">'+DOW_EN[ins.best.dow]+' · '+moodEmojiOf(ins.best.avg)+'</span></div>';
+  if(!ins.sameDay) html+='<div class="ins-row"><span class="k">Toughest day</span><span class="v">'+DOW_EN[ins.worst.dow]+' · '+moodEmojiOf(ins.worst.avg)+'</span></div>';
+  if(ins.timeOfDay) html+='<div class="ins-row"><span class="k">Best time</span><span class="v">'+TOD_EN[ins.timeOfDay.part]+' · '+moodEmojiOf(ins.timeOfDay.avg)+'</span></div>';
+  html+='<div class="ins-row"><span class="k">Longest streak</span><span class="v">'+ins.longestStreak+' day'+(ins.longestStreak===1?"":"s")+'</span></div>';
+  if(ins.topTags.length){
+    html+='<div class="ins-row" style="align-items:flex-start"><span class="k">Top tags</span><span class="ins-tags">'+
+      ins.topTags.map(function(o){ return '<span class="tag ptag" data-tag="'+escapeHtml(o.t)+'"># '+escapeHtml(o.t)+' ·'+o.n+'</span>'; }).join("")+'</span></div>';
+  }
+  if(ins.topWords.length){
+    html+='<div class="ins-row" style="align-items:flex-start"><span class="k">Frequent words</span><span class="ins-tags">'+
+      ins.topWords.map(function(o){ return '<span class="tag ptag" data-tag="'+escapeHtml(o.w)+'">'+escapeHtml(o.w)+' ·'+o.n+'</span>'; }).join("")+'</span></div>';
+  }
+  html+='</div>';
+  box.innerHTML=html;
+  wireTags(box);
+}
+
+/* ===================== CONTOH ===================== */
+function seedSamples(){
+  if(entries.length && !confirm("Add 4 sample journals to your journal?")) return;
+  var base=parseDate(todayStr());
+  function at(off,h,mn){ var d=addDays(base,off); d.setHours(h,mn,0,0); return d.getTime(); }
+  var samples=[
+    { off:0,  h:21, mn:30, mood:5, text:"Akhirnya kelar deploy tool Repo Brain ke GitHub Pages. Lega banget setelah seharian debugging layout graph.", tags:["coding","lega"] },
+    { off:0,  h:8,  mn:15, mood:3, text:"Pagi agak lambat, ngopi dulu sambil nyusun rencana hari ini.", tags:["pagi"] },
+    { off:-2, h:19, mn:0,  mood:2, text:"Deadline TRD mepet, lumayan overwhelmed. Banyak revisi mendadak.", tags:["kerja","capek"] },
+    { off:-5, h:16, mn:45, mood:4, text:"Weekend jalan-jalan sama keluarga, recharge energi. Senang lihat semua kumpul.", tags:["healing","keluarga"] }
+  ];
+  samples.forEach(function(s){
+    var ts=at(s.off,s.h,s.mn), dd=new Date(ts);
+    entries.push({ id:newId(), date:dd.getFullYear()+"-"+pad2(dd.getMonth()+1)+"-"+pad2(dd.getDate()), ts:ts, mood:s.mood, text:s.text, tags:s.tags });
+  });
+  persist(); renderAll(); toast("4 sample journals added ✨");
+}
+
+/* ===================== RENDER ALL ===================== */
+function renderAll(){ renderPastEntries(); renderHeatmap(); renderStats(); renderInsights(); renderOnThisDay(); if(typeof renderTrend==="function") renderTrend(); }
+
+/* ===================== HELPERS ===================== */
+function escapeHtml(s){ return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
+var toastT;
+function toast(msg,kind){
+  var el=document.querySelector(".toast");
+  if(!el){ el=document.createElement("div"); el.className="toast"; document.body.appendChild(el); }
+  el.className="toast "+(kind||""); el.innerHTML=msg; void el.offsetWidth; el.classList.add("show");
+  clearTimeout(toastT); toastT=setTimeout(function(){ el.classList.remove("show"); },3600);
+}
+
+/* ===================== WRITING PROMPT ===================== */
+var PROMPTS=[
+  "Apa momen kecil yang bikin kamu tersenyum hari ini?",
+  "Apa yang paling kamu syukuri hari ini?",
+  "Hal apa yang paling menguras energimu hari ini?",
+  "Kalau hari ini punya satu warna, warna apa? Kenapa?",
+  "Apa satu hal yang ingin kamu lepaskan malam ini?",
+  "Siapa yang membuat harimu terasa lebih ringan?",
+  "Apa yang kamu pelajari tentang dirimu hari ini?",
+  "Apa satu hal kecil yang kamu tunggu untuk besok?",
+  "Bagian mana dari hari ini yang ingin kamu ulang?",
+  "Apa yang tubuh dan pikiranmu butuhkan sekarang?"
+];
+var promptIdx=0;
+function renderPrompt(shuffle){
+  if(shuffle){ promptIdx=Math.floor(Math.random()*PROMPTS.length); }
+  else { promptIdx=parseDate(todayStr()).getDate() % PROMPTS.length; }
+  document.getElementById("promptText").textContent="💭 "+PROMPTS[promptIdx];
+}
+
+/* ===================== DRAFT + CHAR COUNTER ===================== */
+var DRAFT_KEY="jm_draft";
+function updateCharCount(){
+  var n=document.getElementById("entryText").value.length;
+  document.getElementById("charCount").textContent = n ? (n+" chars") : "";
+}
+function saveDraft(){
+  try{
+    localStorage.setItem(DRAFT_KEY, JSON.stringify({
+      date:document.getElementById("entryDate").value,
+      mood:draftMood,
+      text:document.getElementById("entryText").value,
+      tags:document.getElementById("entryTags").value
+    }));
+  }catch(e){ /* draft optional; abaikan kalau storage penuh */ }
+}
+function clearDraft(){ localStorage.removeItem(DRAFT_KEY); }
+function restoreDraft(){
+  try{
+    var d=JSON.parse(localStorage.getItem(DRAFT_KEY)); if(!d) return;
+    if(d.text) document.getElementById("entryText").value=d.text;
+    if(d.tags) document.getElementById("entryTags").value=d.tags;
+    if(d.date) document.getElementById("entryDate").value=d.date;
+    if(d.mood){ draftMood=d.mood; renderEditorMood(); }
+    renderTagPreview(); updateCharCount();
+  }catch(e){}
+}
+
+/* ===================== ON THIS DAY ===================== */
+function computeOnThisDay(){
+  var t=parseDate(todayStr()), md="-"+pad2(t.getMonth()+1)+"-"+pad2(t.getDate()), todayKey=todayStr();
+  return entries.filter(function(e){ return e.date.slice(4)===md && e.date!==todayKey; })
+    .sort(function(a,b){ return b.ts-a.ts; });
+}
+function renderOnThisDay(){
+  var card=document.getElementById("otdCard"), list=computeOnThisDay();
+  if(!list.length){ card.style.display="none"; return; }
+  card.style.display="";
+  var box=document.getElementById("otdList");
+  box.innerHTML=list.slice(0,4).map(function(e){
+    var m=MOODS[e.mood]||MOODS[3];
+    var snip=e.text.replace(/\s+/g," ").slice(0,50)+(e.text.length>50?"…":"");
+    return '<div class="pe" data-id="'+e.id+'"><span class="em" title="'+m.label+'">'+m.emoji+'</span>'+
+      '<div class="txt"><div class="t1">'+escapeHtml(snip)+'</div><div class="d">'+fmtLong(e.date)+'</div></div></div>';
+  }).join("");
+  Array.prototype.forEach.call(box.querySelectorAll(".pe"), function(el){ el.onclick=function(){ openDetail(el.getAttribute("data-id")); }; });
+}
+
+/* ===================== TAG FILTER ===================== */
+function wireTags(container){
+  Array.prototype.forEach.call(container.querySelectorAll(".ptag"), function(el){
+    el.onclick=function(ev){ ev.stopPropagation(); setSearch(el.getAttribute("data-tag")); };
+  });
+}
+
+/* ===================== STREAK MILESTONE + CONFETTI ===================== */
+var MILESTONES=[3,7,14,21,30,50,75,100,150,200,365];
+function celebrate(streak){
+  toast("🎉 "+streak+"-day streak! Keep the rhythm flowing.");
+  confettiBurst();
+}
+function confettiBurst(){
+  if(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  var colors=["#f4814e","#f6b352","#34d399","#38bdf8","#c585f5","#f472b6"];
+  for(var i=0;i<30;i++){
+    (function(i){
+      var d=document.createElement("div"); d.className="confetti";
+      d.style.left=(Math.random()*100)+"vw";
+      d.style.background=colors[i%colors.length];
+      var dur=1.1+Math.random()*1.0;
+      d.style.animation="fall "+dur.toFixed(2)+"s ease-in "+(Math.random()*0.25).toFixed(2)+"s forwards";
+      document.body.appendChild(d);
+      setTimeout(function(){ if(d.parentNode) d.parentNode.removeChild(d); }, (dur+0.6)*1000);
+    })(i);
+  }
+}
+
+/* ===================== THEME ===================== */
+function applyTheme(t){
+  document.body.classList.toggle("light", t==="light");
+  document.getElementById("themeBtn").textContent = (t==="light") ? "☀️" : "🌙";
+  localStorage.setItem("jm_theme", t);
+  if(typeof renderTrend==="function") renderTrend(); // restroke dots untuk kontras tema
+}
+
+/* ===================== EVENTS ===================== */
+document.getElementById("saveEntry").onclick=saveNewEntry;
+document.getElementById("entryTags").addEventListener("input", function(){ renderTagPreview(); saveDraft(); });
+document.getElementById("entryText").addEventListener("input", function(){ updateCharCount(); saveDraft(); });
+document.getElementById("entryDate").addEventListener("change", saveDraft);
+document.getElementById("searchInput").addEventListener("input", function(e){ searchQuery=e.target.value.trim().toLowerCase(); shown=PAGE_SIZE; updateSearchClear(); renderPastEntries(); });
+document.getElementById("searchInput").addEventListener("keydown", function(e){ if(e.key==="Escape") setSearch(""); });
+document.getElementById("searchClear").onclick=function(){ setSearch(""); document.getElementById("searchInput").focus(); };
+document.getElementById("entryText").addEventListener("keydown", function(e){
+  if((e.ctrlKey||e.metaKey) && e.key==="Enter"){ e.preventDefault(); saveNewEntry(); }
+});
+document.getElementById("themeBtn").onclick=function(){ applyTheme(document.body.classList.contains("light")?"dark":"light"); };
+document.getElementById("promptShuffle").onclick=function(){ renderPrompt(true); };
+document.getElementById("detailSave").onclick=saveDetail;
+document.getElementById("detailDelete").onclick=deleteDetail;
+document.getElementById("detailClose").onclick=closeDetail;
+document.getElementById("detailModal").addEventListener("click", function(e){ if(e.target.id==="detailModal") closeDetail(); });
+
+/* ===================== INIT ===================== */
+try{ if(!localStorage.getItem("jm_version")) localStorage.setItem("jm_version","1"); }catch(e){}
+applyTheme(localStorage.getItem("jm_theme")||"dark");
+renderPrompt();
+resetEditor();
+restoreDraft();
+renderAll();
+</script>
+
+<script>
+/* ============================================================
+   TAHAP 2 — Refleksi mingguan (AI) + PIN lock
+   Berbagi scope global dengan script Tahap 1 (entries, MOODS, dll).
+   ============================================================ */
+
+/* ---------- Gemini key ---------- */
+var GKEY="jm_gemini_key";
+var GEMINI_MODELS=["gemini-2.0-flash","gemini-flash-latest","gemini-2.5-flash","gemini-1.5-flash-latest"];
+var lastGeminiModel=GEMINI_MODELS[0];
+function getGeminiKey(){ return localStorage.getItem(GKEY)||""; }
+
+/* ---------- Deteksi AI on-device (Chrome Prompt API) ----------
+   API ini masih berkembang -> cek beberapa bentuk secara defensif. */
+async function onDeviceAvailable(){
+  try{
+    if(typeof window.LanguageModel!=="undefined" && window.LanguageModel.availability){
+      var a=await window.LanguageModel.availability(); return a && a!=="unavailable";
+    }
+    if(window.ai){
+      if(window.ai.languageModel && window.ai.languageModel.availability){
+        var b=await window.ai.languageModel.availability(); return b && b!=="no" && b!=="unavailable";
+      }
+      if(window.ai.canCreateTextSession){ var c=await window.ai.canCreateTextSession(); return c && c!=="no"; }
+    }
+  }catch(e){}
+  return false;
+}
+async function onDevicePrompt(text){
+  if(typeof window.LanguageModel!=="undefined" && window.LanguageModel.create){
+    var s=await window.LanguageModel.create(); var r=await s.prompt(text); if(s.destroy) try{ s.destroy(); }catch(e){} return r;
+  }
+  if(window.ai){
+    if(window.ai.languageModel && window.ai.languageModel.create){ var s2=await window.ai.languageModel.create(); return await s2.prompt(text); }
+    if(window.ai.createTextSession){ var s3=await window.ai.createTextSession(); return await s3.prompt(text); }
+  }
+  throw new Error("On-device AI tidak tersedia");
+}
+
+/* ---------- Refleksi ---------- */
+function last7(){
+  var startKey=keyOf(addDays(parseDate(todayStr()),-6)), todayKey=todayStr();
+  return entries.filter(function(e){ return e.date>=startKey && e.date<=todayKey; })
+    .sort(function(a,b){ return a.ts-b.ts; });
+}
+function buildReflectPrompt(list){
+  var lines=list.map(function(e){
+    return "- "+fmtLong(e.date)+" | mood "+e.mood+"/5 ("+MOODS[e.mood].labelId+") | "+e.text.replace(/\s+/g," ");
+  }).join("\n");
+  return "Kamu adalah teman refleksi yang hangat, empatik, dan penuh perhatian — bukan analis klinis. "+
+    "Berdasarkan jurnal 7 hari terakhir (teks + mood 1-5), tulis refleksi yang TERASA personal dan menyentuh: "+
+    "bicara langsung ke penulis dengan 'kamu', akui dan validasi perasaannya dengan tulus, rayakan hal kecil yang baik, "+
+    "dan JANGAN menghakimi atau menggurui. Tulis dalam Bahasa Indonesia yang hangat dan mengalir.\n\n"+
+    "Ikuti format PERSIS seperti ini, tiap bagian di baris sendiri (JANGAN beri nomor/label tambahan):\n"+
+    "(baris 1) satu paragraf pembuka yang mengakui & memvalidasi perasaan minggu ini dengan empati.\n"+
+    "(baris 2) satu paragraf ringkasan pola emosi minggu ini — sebut momen atau kata yang menonjol.\n"+
+    "› insight pertama (mis. hari paling berat, sumber energi, pola yang berulang)\n"+
+    "› insight kedua\n"+
+    "Saran: [saran konkret pertama] | [saran konkret kedua] | [saran konkret ketiga]   (2-3 item; pisahkan HANYA dengan tanda '|'; JANGAN beri nomor dan JANGAN tulis ulang kata 'Saran' di tiap item)\n"+
+    "Afirmasi: satu kalimat afirmasi yang menguatkan & personal\n"+
+    "Renungan: satu pertanyaan lembut untuk direnungkan minggu depan\n\n"+
+    "JURNAL:\n"+lines;
+}
+function geminiFriendly(status){
+  if(status===400) return "Permintaan ditolak (400) — entri mungkin terlalu panjang.";
+  if(status===403) return "API key tidak valid / tidak diizinkan (403). Cek lagi di ⚙️ AI.";
+  if(status===429) return "Batas pemakaian tercapai (429). Tunggu sebentar lalu coba lagi.";
+  if(status>=500) return "Gemini sedang bermasalah ("+status+"). Coba lagi nanti.";
+  return "Permintaan Gemini gagal ("+status+").";
+}
+function callGemini(key,prompt){
+  function tryAt(i){
+    if(i>=GEMINI_MODELS.length) return Promise.reject(new Error("Tidak ada model Gemini yang didukung untuk key ini. Coba perbarui key atau ulangi nanti."));
+    var model=GEMINI_MODELS[i];
+    var url="https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent?key="+encodeURIComponent(key);
+    return fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({contents:[{parts:[{text:prompt}]}]})})
+      .then(function(res){
+        if(res.status===404) return tryAt(i+1);              // model tak ada -> coba model berikutnya
+        if(!res.ok) throw new Error(geminiFriendly(res.status));
+        lastGeminiModel=model;
+        return res.json().then(function(j){
+          try{ return j.candidates[0].content.parts[0].text.trim(); }
+          catch(e){ throw new Error("Gemini mengembalikan respons kosong."); }
+        });
+      });
+  }
+  return tryAt(0).catch(function(err){
+    if(err instanceof TypeError) throw new Error("Tidak bisa terhubung ke Gemini — cek koneksi internetmu.");
+    throw err;
+  });
+}
+function boldMd(s){ return escapeHtml(s).replace(/\*\*(.+?)\*\*/g,"<b>$1</b>"); }
+function fmtReflect(text, mode){
+  var lines=text.split("\n"), html="", insightBuf=[], pCount=0;
+  function flushInsights(){
+    if(!insightBuf.length) return;
+    html+='<div class="rgroup"><div class="rgh">✨ Yang terlihat</div>'+insightBuf.join("")+'</div>';
+    insightBuf=[];
+  }
+  lines.forEach(function(l){
+    l=l.trim(); if(!l) return;
+    var safe=boldMd(l);
+    if(/^[›>•·*\-]\s+/.test(l)){
+      insightBuf.push('<div class="insight"><span class="dot">›</span><span>'+safe.replace(/^[›>•·*\-]\s*/,"")+'</span></div>');
+      return;
+    }
+    flushInsights();
+    if(/^saran[\s:\-]/i.test(l)){
+      var items=l.split("|").map(function(s){
+        return s.replace(/^\s*saran(\s*lembut)?\s*\d*\s*[:.\-)]*\s*/i,"").replace(/^\s*\d+\s*[.)\-]\s*/,"").replace(/[\[\]]/g,"").trim();
+      }).filter(function(s){ return s.length>1; });
+      html+='<div class="rsugg"><div class="rsugg-h">💡 Saran lembut</div>'+items.map(function(s){
+        return '<div class="insight"><span class="dot">›</span><span>'+boldMd(s)+'</span></div>';
+      }).join("")+'</div>';
+    } else if(/^afirmasi\s*[:\-]/i.test(l)){
+      html+='<div class="raffirm">✨ '+safe.replace(/^afirmasi\s*[:\-]\s*/i,"")+'</div>';
+    } else if(/^(renungan|pertanyaan)\s*[:\-]/i.test(l)){
+      html+='<div class="rquestion">💭 '+safe.replace(/^(renungan|pertanyaan)\s*[:\-]\s*/i,"")+'</div>';
+    } else {
+      html+='<p class="rsum'+(pCount===0?" lead":"")+'">'+safe+'</p>'; pCount++;
+    }
+  });
+  flushInsights();
+  if(mode==="ond") html+='<span class="src ond">🔒 processed on-device — your content was not sent anywhere</span>';
+  else html+='<span class="src cloud">⚠️ via Google Gemini ('+lastGeminiModel+') — content was sent to Google</span>';
+  var box=document.getElementById("reflectBox"); box.innerHTML=html;
+  box.classList.remove("reveal"); void box.offsetWidth; box.classList.add("reveal");
+  var cp=document.getElementById("reflectCopy"); if(cp) cp.classList.add("show");
+  var pr=document.getElementById("reflectPrint"); if(pr) pr.classList.add("show");
+}
+function setReflectLoading(msg){ document.getElementById("reflectBox").innerHTML='<div class="placeholder"><span class="spinner"></span>'+msg+'</div>'; }
+function setReflectMsg(html){ document.getElementById("reflectBox").innerHTML='<div class="placeholder">'+html+'</div>'; }
+
+async function runReflection(){
+  var list=last7();
+  if(list.length<2){ setReflectMsg("Need at least <b>2 journals</b> in the last 7 days for a meaningful reflection. Write a few first ✍️"); return; }
+  var btn=document.getElementById("reflectBtn"); btn.disabled=true;
+  try{
+    var prompt=buildReflectPrompt(list);
+    // 1) on-device dulu (ideal untuk data pribadi)
+    if(await onDeviceAvailable()){
+      setReflectLoading("Summarizing on-device…");
+      try{ var ans=await onDevicePrompt(prompt); fmtReflect(ans,"ond"); saveReflection(ans,"ond",list); return; }
+      catch(e){ /* gagal on-device -> lanjut fallback */ }
+    }
+    // 2) fallback Gemini (opt-in + konfirmasi)
+    var key=getGeminiKey();
+    if(!key){
+      setReflectMsg("On-device AI isn't available in this browser. To still use reflection, set a <b>Gemini API key</b> via <b>⚙️ AI</b> — <b>but note your journal content will be sent to Google</b>.");
+      return;
+    }
+    var warn="⚠️ On-device AI is unavailable.\n\nContinuing with Google Gemini means your LAST 7 DAYS of journal content will be SENT to Google's servers. "+
+             "Don't continue if it contains sensitive data.\n\nSend to Gemini now?";
+    if(!confirm(warn)){ setReflectMsg("Cancelled. Your journal content was not sent anywhere."); return; }
+    setReflectLoading("Sending to Gemini…");
+    try{ var ans2=await callGemini(key,prompt); fmtReflect(ans2,"cloud"); saveReflection(ans2,"cloud",list); }
+    catch(err){ setReflectMsg("⚠️ "+escapeHtml(err.message)); }
+  } finally { btn.disabled=false; refreshAiBadge(); }
+}
+
+/* ---------- Riwayat refleksi (disimpan) ---------- */
+var RKEY="jm_reflections";
+function loadReflections(){ try{ return JSON.parse(localStorage.getItem(RKEY))||[]; }catch(e){ return []; } }
+var reflections=loadReflections();
+function saveReflection(text, source, list){
+  var dates=list.map(function(e){ return e.date; }).sort();
+  reflections.unshift({ id:newId(), ts:Date.now(), start:dates[0], end:dates[dates.length-1], source:source, text:text });
+  reflections=reflections.slice(0,30);
+  try{ localStorage.setItem(RKEY, JSON.stringify(reflections)); }catch(e){ toast("Storage is full — reflection not saved to history.","warn"); }
+  renderReflectHistory();
+}
+function renderReflectHistory(){
+  var box=document.getElementById("reflectHistory"); if(!box) return;
+  if(!reflections.length){ box.innerHTML=""; return; }
+  box.innerHTML='<div class="rhead">Saved reflections ('+reflections.length+')</div>'+
+    reflections.map(function(r){
+      var snip=r.text.replace(/\s+/g," ").slice(0,52)+"…";
+      var badge=r.source==="ond"?'<span class="rsrc ond">on-device</span>':'<span class="rsrc cloud">Gemini</span>';
+      return '<div class="ritem" data-id="'+r.id+'"><div class="rmeta">'+fmtShort(r.start)+"–"+fmtShort(r.end)+' '+badge+'</div>'+
+        '<div class="rsnip">'+escapeHtml(snip)+'</div><span class="rdel" data-del="'+r.id+'" title="delete">✕</span></div>';
+    }).join("");
+  Array.prototype.forEach.call(box.querySelectorAll(".ritem"), function(el){
+    el.onclick=function(ev){
+      var id=el.getAttribute("data-id");
+      if(ev.target.classList.contains("rdel")){ deleteReflection(id); return; }
+      var r=reflections.filter(function(x){ return x.id===id; })[0];
+      if(r) fmtReflect(r.text, r.source);
+    };
+  });
+}
+function deleteReflection(id){
+  reflections=reflections.filter(function(r){ return r.id!==id; });
+  localStorage.setItem(RKEY, JSON.stringify(reflections));
+  renderReflectHistory();
+}
+
+async function refreshAiBadge(){
+  var b=document.getElementById("aiModeBadge");
+  var hint=document.getElementById("aiHint");
+  b.removeAttribute("style");
+  if(await onDeviceAvailable()){
+    b.textContent="on-device AI"; b.className="badge ond"; b.title="AI runs on your device — nothing leaves it";
+    if(hint){ hint.className="ai-hint ok"; hint.innerHTML="🔒 Runs on-device — no API key needed; nothing leaves your device."; }
+  } else if(getGeminiKey()){
+    b.textContent="API-key AI"; b.className="badge";
+    b.style.background="rgba(251,191,36,.16)"; b.style.color="var(--warn)"; b.style.borderColor="rgba(251,191,36,.4)";
+    b.title="Uses Gemini via your API key (journal content sent to Google)";
+    if(hint){ hint.className="ai-hint warn"; hint.innerHTML="⚠️ No on-device AI — reflection will use Google Gemini (your last 7 days are sent to Google; you'll confirm first)."; }
+  } else {
+    b.textContent="no AI detected"; b.className="badge";
+    b.style.background="rgba(138,160,214,.16)"; b.style.color="var(--muted)"; b.style.borderColor="var(--line)";
+    b.title="Set a Gemini key (⚙️ AI), or use a browser with on-device AI";
+    if(hint){ hint.className="ai-hint warn"; hint.innerHTML="⚠️ No on-device AI detected. <span class=\"hint-link\" id=\"aiHintKey\">Add a Gemini API key</span> to enable reflection — note your content would then be sent to Google.";
+      var lk=document.getElementById("aiHintKey"); if(lk) lk.onclick=openKeyModal; }
+  }
+}
+
+/* ---------- Gemini key modal ---------- */
+function openKeyModal(){ document.getElementById("apiKey").value=getGeminiKey(); document.getElementById("keyModal").classList.add("show"); }
+function closeKeyModal(){ document.getElementById("keyModal").classList.remove("show"); }
+
+/* ---------- PIN ---------- */
+var PKEY="jm_pin";
+function hashPin(p){ var h=5381; for(var i=0;i<p.length;i++){ h=((h<<5)+h+p.charCodeAt(i))>>>0; } return "h"+h.toString(36); }
+function hasPin(){ return !!localStorage.getItem(PKEY); }
+function openPinModal(){
+  document.getElementById("pinNew").value=""; document.getElementById("pinConfirm").value="";
+  document.getElementById("pinRemove").style.display = hasPin()?"":"none";
+  document.getElementById("pinModal").classList.add("show");
+}
+function closePinModal(){ document.getElementById("pinModal").classList.remove("show"); }
+function savePin(){
+  var a=document.getElementById("pinNew").value.trim(), b=document.getElementById("pinConfirm").value.trim();
+  if(!/^[0-9]{4,8}$/.test(a)){ toast("PIN must be 4–8 digits.","warn"); return; }
+  if(a!==b){ toast("PINs don't match. Try again.","warn"); return; }
+  localStorage.setItem(PKEY, hashPin(a));
+  closePinModal(); toast("PIN enabled 🔒 · auto-locks after 5 min idle"); updateSaveHint(); armIdle();
+}
+function removePin(){
+  if(!confirm("Remove PIN? The journal will open without a lock.")) return;
+  localStorage.removeItem(PKEY); closePinModal(); toast("PIN removed."); updateSaveHint(); disarmIdle();
+}
+function updateSaveHint(){
+  document.getElementById("saveHint").innerHTML = "🔒 saved locally" + (hasPin()?" · 📌 PIN on":"");
+}
+
+/* ---------- Lock gate ---------- */
+function showLock(){
+  var ov=document.getElementById("lockScreen"); ov.classList.add("show");
+  var inp=document.getElementById("lockInput"); inp.value=""; setTimeout(function(){ inp.focus(); },60);
+}
+function tryUnlock(){
+  var v=document.getElementById("lockInput").value.trim();
+  if(hashPin(v)===localStorage.getItem(PKEY)){
+    document.getElementById("lockScreen").classList.remove("show");
+    document.getElementById("lockErr").textContent="";
+    armIdle();
+  } else {
+    var box=document.querySelector("#lockScreen .box"); box.classList.remove("shake"); void box.offsetWidth; box.classList.add("shake");
+    document.getElementById("lockErr").textContent="Wrong PIN, try again.";
+    document.getElementById("lockInput").value="";
+  }
+}
+
+/* ---------- Auto-lock saat idle (5 menit tanpa aktivitas) ---------- */
+var IDLE_MS=5*60*1000, idleTimer=null;
+function isLocked(){ return document.getElementById("lockScreen").classList.contains("show"); }
+function lockNow(){ if(hasPin() && !isLocked()) showLock(); }
+function armIdle(){
+  if(idleTimer){ clearTimeout(idleTimer); idleTimer=null; }
+  if(hasPin() && !isLocked()) idleTimer=setTimeout(lockNow, IDLE_MS);
+}
+function disarmIdle(){ if(idleTimer){ clearTimeout(idleTimer); idleTimer=null; } }
+["mousemove","mousedown","keydown","touchstart","scroll","click"].forEach(function(ev){
+  window.addEventListener(ev, function(){ if(!isLocked()) armIdle(); }, {passive:true});
+});
+document.addEventListener("visibilitychange", function(){ if(!document.hidden) armIdle(); });
+
+/* ---------- Events ---------- */
+document.getElementById("reflectBtn").onclick=runReflection;
+document.getElementById("reflectCopy").onclick=function(){
+  var box=document.getElementById("reflectBox");
+  var t=(box.innerText||box.textContent||"").trim();
+  if(t && navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(t).then(function(){ toast("Reflection copied ✓"); }, function(){ toast("Couldn't copy","warn"); });
+  } else { toast("Copy not supported here","warn"); }
+};
+function printReflection(){
+  var box=document.getElementById("reflectBox");
+  if(!box.querySelector("p,.insight,.raffirm,.rquestion")){ toast("Generate a reflection first.","warn"); return; }
+  var d=new Date();
+  document.getElementById("printArea").innerHTML='<h1>🌇 Senja — Weekly Reflection</h1><div class="psub">'+d.toLocaleDateString()+'</div>'+box.innerHTML;
+  document.body.classList.add("print-mode");
+  window.print();
+}
+document.getElementById("reflectPrint").onclick=printReflection;
+window.addEventListener("afterprint", function(){ document.body.classList.remove("print-mode"); });
+document.getElementById("aiBtn").onclick=openKeyModal;
+document.getElementById("pinBtn").onclick=openPinModal;
+document.getElementById("keySave").onclick=function(){ localStorage.setItem(GKEY, document.getElementById("apiKey").value.trim()); closeKeyModal(); toast("Key saved."); refreshAiBadge(); };
+document.getElementById("keyClear").onclick=function(){ localStorage.removeItem(GKEY); document.getElementById("apiKey").value=""; toast("Key cleared."); refreshAiBadge(); };
+document.getElementById("keyCancel").onclick=closeKeyModal;
+document.getElementById("keyModal").addEventListener("click",function(e){ if(e.target.id==="keyModal") closeKeyModal(); });
+document.getElementById("pinSave").onclick=savePin;
+document.getElementById("pinRemove").onclick=removePin;
+document.getElementById("pinCancel").onclick=closePinModal;
+document.getElementById("pinModal").addEventListener("click",function(e){ if(e.target.id==="pinModal") closePinModal(); });
+document.getElementById("lockBtn").onclick=tryUnlock;
+document.getElementById("lockInput").addEventListener("keydown",function(e){ if(e.key==="Enter") tryUnlock(); });
+
+/* ---------- Init Tahap 2 ---------- */
+if(hasPin()) showLock();
+updateSaveHint();
+refreshAiBadge();
+renderReflectHistory();
+armIdle();
+</script>
+
+<script>
+/* ============================================================
+   DEFER — Search (di script#1) + Tren mood + Export/Import JSON
+   ============================================================ */
+
+/* ---------- Tren mood (SVG line chart, tanpa lib) ---------- */
+var MOOD_HEX={1:"#ef4444",2:"#f59e0b",3:"#64748b",4:"#38bdf8",5:"#34d399"};
+var trendDays=30;
+
+function renderTrend(){
+  var svg=document.getElementById("trendChart"); if(!svg) return;
+  var W=svg.clientWidth || (svg.parentNode && svg.parentNode.clientWidth-32) || 560, H=150;
+  svg.setAttribute("viewBox","0 0 "+W+" "+H);
+  var padL=26, padR=12, padT=12, padB=18, plotW=W-padL-padR, plotH=H-padT-padB;
+  var cardStroke=document.body.classList.contains("light")?"#fffaf6":"#241634";
+  var today=parseDate(todayStr());
+  var start=addDays(today, -(trendDays-1));
+  function X(i){ return padL + (trendDays<=1 ? plotW/2 : (i/(trendDays-1))*plotW); }
+  function Y(m){ return padT + ((5-m)/4)*plotH; } // mood 5 di atas, 1 di bawah
+  var parts=[];
+  for(var m=1;m<=5;m++){ var y=Y(m);
+    parts.push('<line class="grid-line" x1="'+padL+'" y1="'+y.toFixed(1)+'" x2="'+(W-padR)+'" y2="'+y.toFixed(1)+'"/>');
+    parts.push('<text class="axis-label" x="'+(padL-6)+'" y="'+(y+3).toFixed(1)+'" text-anchor="end">'+MOODS[m].emoji+'</text>');
+  }
+  // rata-rata mood per hari (banyak catatan/hari -> 1 titik)
+  var byDate={}; entries.forEach(function(e){ (byDate[e.date]=byDate[e.date]||[]).push(e.mood); });
+  var pts=[];
+  for(var i=0;i<trendDays;i++){ var k=keyOf(addDays(start,i)); var arr=byDate[k];
+    if(arr && arr.length){ var avg=arr.reduce(function(a,b){return a+b;},0)/arr.length; pts.push({i:i,k:k,avg:avg,n:arr.length}); } }
+  document.getElementById("trendRangeLabel").textContent="— last "+trendDays+" days";
+  if(pts.length<2){
+    parts.push('<text class="empty-label" x="'+(W/2)+'" y="'+(H/2)+'" text-anchor="middle">Need ≥2 days with journals in the last '+trendDays+' days to show a trend</text>');
+    svg.innerHTML=parts.join(""); return;
+  }
+  var poly=pts.map(function(p){ return X(p.i).toFixed(1)+","+Y(p.avg).toFixed(1); }).join(" ");
+  parts.push('<polyline points="'+poly+'"/>');
+  pts.forEach(function(p){
+    var mr=Math.max(1,Math.min(5,Math.round(p.avg)));
+    var note=p.n>1 ? (" · "+p.n+" entries, avg "+p.avg.toFixed(1)) : (" · "+MOODS[mr].emoji+" "+MOODS[mr].label);
+    parts.push('<circle cx="'+X(p.i).toFixed(1)+'" cy="'+Y(p.avg).toFixed(1)+'" r="3.6" fill="'+MOOD_HEX[mr]+'" stroke="'+cardStroke+'" stroke-width="1.5">'+
+      '<title>'+fmtLong(p.k)+note+'</title></circle>');
+  });
+  svg.innerHTML=parts.join("");
+}
+function renderTrendRange(){
+  var box=document.getElementById("trendRange"); box.innerHTML="";
+  [30,90].forEach(function(n){
+    var b=document.createElement("button"); b.textContent=n+" days"; if(n===trendDays) b.className="on";
+    b.onclick=function(){ trendDays=n; renderTrendRange(); renderTrend(); };
+    box.appendChild(b);
+  });
+}
+
+/* ---------- Export / Import JSON ---------- */
+function exportJSON(){
+  var payload={ app:"journaling-mood", version:1, exportedAt:new Date().toISOString(), entries:entries };
+  var blob=new Blob([JSON.stringify(payload,null,2)],{type:"application/json"});
+  var d=new Date(), name="journaling-mood-"+d.getFullYear()+pad2(d.getMonth()+1)+pad2(d.getDate())+".json";
+  var a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=name; a.click();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); },1000);
+  toast("Exported ("+entries.length+" journals).");
+}
+function importJSON(file){
+  var rd=new FileReader();
+  rd.onload=function(){
+    try{
+      var obj=JSON.parse(rd.result);
+      var imp=(obj && obj.entries) ? obj.entries : obj; // terima {entries:[...]}, array mentah, atau map lama
+      var arr;
+      if(Array.isArray(imp)){ arr=imp; }
+      else if(imp && typeof imp==="object"){ arr=Object.keys(imp).map(function(k){ var e=imp[k]||{}; return { date:e.date||k, mood:e.mood, text:e.text, tags:e.tags, ts:e.ts }; }); }
+      else throw new Error("format tidak dikenali");
+      var valid=arr.filter(function(e){ return e && /^\d{4}-\d{2}-\d{2}$/.test(e.date) && e.mood>=1 && e.mood<=5; });
+      if(!valid.length){ toast("No valid journals in that file.","warn"); return; }
+      if(!confirm("Import "+valid.length+" journals?\nThey'll be merged into your current data.")) return;
+      valid.forEach(function(e){
+        entries.push({ id:newId(), date:e.date, ts:e.ts||Date.parse(e.date+"T12:00:00")||Date.now(), mood:e.mood, text:String(e.text||""), tags:Array.isArray(e.tags)?e.tags:[] });
+      });
+      persist(); resetEditor(); renderAll();
+      document.getElementById("dataModal").classList.remove("show");
+      toast(valid.length+" journals imported ✓");
+    }catch(err){ toast("Import failed: "+err.message,"err"); }
+  };
+  rd.onerror=function(){ toast("Couldn't read the file.","err"); };
+  rd.readAsText(file);
+}
+
+/* ---------- Demo data + clear ---------- */
+var DEMO_POOL={
+  5:{t:["Akhirnya kelar deploy fitur besar — lega banget rasanya.","Quality time bareng keluarga, hati terasa penuh.","Olahraga pagi bikin seharian berenergi.","Dapat kabar baik yang sudah lama ditunggu.","Ngobrol panjang sama teman lama, hangat sekali."],g:[["coding","lega"],["healing","keluarga"],["sehat","pagi"],["bersyukur"],["healing","teman"]]},
+  4:{t:["Review PR lancar, tim makin solid.","Jalan sore sebentar, pikiran jadi jernih.","Belajar hal baru hari ini, seru juga.","Ngopi sambil baca buku, tenang.","Beresin to-do list, puas lihat semua centang."],g:[["kerja","coding"],["healing"],["belajar"],["santai"],["produktif"]]},
+  3:{t:["Hari biasa, ngalir aja.","Banyak meeting tapi masih aman terkendali.","Mood standar, sedikit lelah di sore hari.","Nyelesain tugas-tugas kecil seharian.","Cuaca mendung, agak slow tapi oke."],g:[["rutinitas"],["meeting","kerja"],["capek"],["kerja"],["santai"]]},
+  2:{t:["Deadline mepet, lumayan overwhelmed.","Kurang tidur, fokus berantakan seharian.","Revisi mendadak bikin agak pusing.","Hari yang melelahkan, butuh recharge.","Banyak interupsi, susah masuk flow."],g:[["kerja","capek"],["kurang-tidur"],["stres"],["lelah"],["kerja","stres"]]},
+  1:{t:["Rasanya semua serba salah hari ini.","Drained total, benar-benar butuh istirahat.","Hari yang berat, banyak yang menumpuk.","Overthinking sampai malam, susah tenang."],g:[["berat"],["lelah"],["stres"],["sedih"]]}
+};
+function loadDemo(){
+  if(entries.length && !confirm("Load a full demo journal (~30 entries across the last 8 weeks)? It will be added to your current data.")) return;
+  var base=parseDate(todayStr()), added=0;
+  for(var off=55; off>=0; off--){
+    var d=addDays(base,-off), dow=d.getDay();
+    var roll=(off*7+dow*3)%10;
+    if(roll>5) continue;                                  // ~40% hari kosong
+    var mood = (dow===0||dow===6) ? 4+(roll%2) : 2+((off+dow)%3);
+    if(off%13===0) mood=1;                                // sesekali hari berat
+    mood=Math.max(1,Math.min(5,mood));
+    var pk=DEMO_POOL[mood], i=(off+dow)%pk.t.length;
+    var hour=(dow%2)?20:8, min=(off*7)%60;
+    var ts=new Date(d.getFullYear(),d.getMonth(),d.getDate(),hour,min,0,0).getTime();
+    entries.push({ id:newId(), date:keyOf(d), ts:ts, mood:mood, text:pk.t[i], tags:pk.g[i] }); added++;
+    if(roll===0){                                         // beberapa hari ada 2 catatan
+      var m2=Math.max(1,Math.min(5,mood-1)), p2=DEMO_POOL[m2], j=(off+1)%p2.t.length;
+      entries.push({ id:newId(), date:keyOf(d), ts:ts+5*3600000, mood:m2, text:p2.t[j], tags:p2.g[j] }); added++;
+    }
+  }
+  if(!entriesByDate()[todayStr()]){
+    entries.push({ id:newId(), date:todayStr(), ts:Date.now(), mood:4, text:"Lagi nyiapin demo Senja buat challenge — semangat!", tags:["coding","semangat"] }); added++;
+  }
+  persist(); renderAll();
+  document.getElementById("demoModal").classList.remove("show");
+  toast(added+" demo journals loaded ✨");
+}
+function clearAllData(){
+  if(!entries.length){ toast("No journals to clear.","warn"); return; }
+  if(!confirm("Delete ALL "+entries.length+" journals (and saved reflections)? This can't be undone.")) return;
+  entries.length=0; persist(); clearDraft();
+  if(typeof reflections!=="undefined"){ reflections.length=0; localStorage.removeItem("jm_reflections"); if(typeof renderReflectHistory==="function") renderReflectHistory(); }
+  renderAll();
+  document.getElementById("demoModal").classList.remove("show");
+  toast("All journals cleared.");
+}
+
+/* ---------- Data modal wiring ---------- */
+document.getElementById("dataBtn").onclick=function(){
+  document.getElementById("dataCount").textContent=entries.length;
+  document.getElementById("dataModal").classList.add("show");
+};
+document.getElementById("demoBtn").onclick=loadDemo;
+document.getElementById("clearBtn").onclick=clearAllData;
+document.getElementById("demoBtnTop").onclick=function(){ document.getElementById("demoModal").classList.add("show"); };
+document.getElementById("demoClose").onclick=function(){ document.getElementById("demoModal").classList.remove("show"); };
+document.getElementById("demoModal").addEventListener("click",function(e){ if(e.target.id==="demoModal") e.currentTarget.classList.remove("show"); });
+document.getElementById("dataClose").onclick=function(){ document.getElementById("dataModal").classList.remove("show"); };
+document.getElementById("dataModal").addEventListener("click",function(e){ if(e.target.id==="dataModal") e.currentTarget.classList.remove("show"); });
+document.getElementById("exportBtn").onclick=exportJSON;
+document.getElementById("importBtn").onclick=function(){ document.getElementById("importFile").click(); };
+document.getElementById("importFile").addEventListener("change",function(e){ var f=e.target.files[0]; if(f) importJSON(f); e.target.value=""; });
+
+/* re-render tren saat ukuran berubah (chart pakai lebar piksel aktual) */
+window.addEventListener("resize", function(){ renderTrend(); });
+
+/* ---------- Init defer ---------- */
+renderTrendRange();
+renderTrend();
+</script>
+</body>
+</html>
